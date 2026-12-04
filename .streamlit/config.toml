@@ -1,0 +1,12 @@
+[theme]
+# This gives us that nice lavender/purple accent color
+primaryColor = "#8A2BE2"
+
+# White and very light grey backgrounds
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F8F9FA"
+
+# Dark text for readability
+textColor = "#31333F"
+
+font = "sans serif"

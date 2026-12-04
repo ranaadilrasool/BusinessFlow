@@ -2,13 +2,18 @@ import streamlit as st
 import pandas as pd
 import plotly.graph_objects as go
 import auth 
-from database import get_connection, initialize_db  # <-- Added initialize_db here
+import os
+from database import get_connection, initialize_db
 
 # 1. Set up the page
 st.set_page_config(page_title="BusinessFlow", page_icon="💼", layout="wide")
 
-# Build the database tables on startup if they don't exist
-initialize_db()  # <-- Added this line
+# Ensure the data directory exists on the cloud server
+if not os.path.exists("data"):
+    os.makedirs("data")
+
+# Build the database tables on startup
+initialize_db()
 
 # Initialize session state
 if "logged_in" not in st.session_state:
@@ -99,6 +104,7 @@ else:
             st.markdown(f"<h2 style='margin-bottom: 0;'>Good morning, {first_name}! 👋</h2>", unsafe_allow_html=True)
             st.markdown("<p style='color: #64748B;'>Here's what's happening with your business today.</p>", unsafe_allow_html=True)
         with col_header2:
+            # Capture the search input
             search_query = st.text_input("Search", label_visibility="collapsed", placeholder="🔍 Search anything...")
 
         st.write("")
@@ -110,14 +116,17 @@ else:
             st.markdown(f"### 🔍 Search Results for '{search_query}'")
             
             with get_connection() as conn:
+                # Search Employees
                 df_s_emp = pd.read_sql_query(
                     "SELECT full_name, email, department, role FROM users WHERE full_name LIKE ? OR email LIKE ?", 
                     conn, params=(f'%{search_query}%', f'%{search_query}%')
                 )
+                # Search Projects
                 df_s_proj = pd.read_sql_query(
                     "SELECT title, status, priority FROM projects WHERE title LIKE ?", 
                     conn, params=(f'%{search_query}%',)
                 )
+                # Search Tasks
                 df_s_task = pd.read_sql_query(
                     "SELECT title, status, priority FROM tasks WHERE title LIKE ?", 
                     conn, params=(f'%{search_query}%',)

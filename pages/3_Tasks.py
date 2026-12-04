@@ -1,29 +1,29 @@
 import streamlit as st
 import pandas as pd
 from database import get_connection
-from datetime import date
+from datetime import date, datetime
 import resend  
-import auth  # <-- ADDED THIS
+import auth 
 
 # Ensure user is logged in
 if not st.session_state.get("logged_in"):
     st.error("Please log in first.")
     st.stop()
 
-# Add the custom sidebar
-auth.render_sidebar()  # <-- ADDED THIS
+auth.render_sidebar()
 
 user_role = st.session_state.get("user_role")
 user_id = st.session_state.get("user_id")
 
 # ==========================================
-# OWNER VIEW: Create and View All Tasks
+# OWNER VIEW: Create, View, and Manage Tasks
 # ==========================================
 if user_role == "owner":
     st.title("✅ Task Management")
     st.write("Create tasks for your projects and track employee progress.")
 
-    tab1, tab2 = st.tabs(["➕ Create Task", "📋 All Tasks"])
+    # Added a 3rd tab for managing
+    tab1, tab2, tab3 = st.tabs(["➕ Create Task", "📋 All Tasks", "✏️ Manage / Delete"])
 
     with tab1:
         st.subheader("Assign a New Task")
@@ -54,7 +54,6 @@ if user_role == "owner":
                 
                 if submit_task:
                     if task_title and task_desc:
-                        # 1. Save the task to the database
                         with get_connection() as conn:
                             cursor = conn.cursor()
                             cursor.execute("""
@@ -63,11 +62,9 @@ if user_role == "owner":
                             """, (proj_id, task_title, task_desc, emp_id, due_date, priority))
                             conn.commit()
                         
-                        # 2. Send the Email Notification via Resend
+                        # Send Email Notification
                         try:
-                            # PASTE YOUR NEW API KEY HERE
-                            resend.api_key = "PASTE_YOUR_NEW_KEY_HERE" 
-                            
+                            resend.api_key = st.secrets["RESEND_API_KEY"] 
                             emp_email = df_employees.loc[df_employees['id'] == emp_id, 'email'].values[0]
                             
                             params = {
@@ -86,7 +83,6 @@ if user_role == "owner":
                             }
                             resend.Emails.send(params)
                             st.toast("📧 Notification email sent successfully!")
-                            
                         except Exception as e:
                             st.warning(f"Task saved, but email failed to send: {e}")
 
@@ -115,18 +111,85 @@ if user_role == "owner":
                 use_container_width=True, 
                 hide_index=True,
                 column_config={
-                    "id": "ID",
-                    "title": "Task",
-                    "project": "Project",
-                    "assigned_to": "Employee",
-                    "due_date": "Due Date",
-                    "priority": "Priority",
-                    "status": "Status",
-                    "progress_percentage": st.column_config.ProgressColumn(
-                        "Progress", format="%d%%", min_value=0, max_value=100
-                    )
+                    "id": "ID", "title": "Task", "project": "Project", "assigned_to": "Employee",
+                    "due_date": "Due Date", "priority": "Priority", "status": "Status",
+                    "progress_percentage": st.column_config.ProgressColumn("Progress", format="%d%%", min_value=0, max_value=100)
                 }
             )
+
+    with tab3:
+        st.subheader("Edit or Delete a Task")
+        
+        with get_connection() as conn:
+            df_task_manage = pd.read_sql_query("SELECT * FROM tasks", conn)
+            df_proj_manage = pd.read_sql_query("SELECT id, title FROM projects", conn)
+            df_emp_manage = pd.read_sql_query("SELECT id, full_name FROM users WHERE role = 'employee'", conn)
+        
+        if df_task_manage.empty:
+            st.info("No tasks to manage.")
+        else:
+            task_options = dict(zip(df_task_manage['id'], df_task_manage['title']))
+            selected_task_id = st.selectbox("Select Task to Manage", options=list(task_options.keys()), format_func=lambda x: f"ID {x}: {task_options[x]}")
+            
+            task_data = df_task_manage[df_task_manage['id'] == selected_task_id].iloc[0]
+            
+            # Format dropdown dictionaries
+            proj_opts = dict(zip(df_proj_manage['id'], df_proj_manage['title']))
+            emp_opts = dict(zip(df_emp_manage['id'], df_emp_manage['full_name']))
+            
+            # Handle date conversion
+            try:
+                current_due_date = datetime.strptime(str(task_data['due_date']), '%Y-%m-%d').date()
+            except:
+                current_due_date = date.today()
+
+            with st.form("edit_task_form"):
+                st.write(f"Editing Task ID: **{task_data['id']}**")
+                edit_title = st.text_input("Task Title", value=task_data['title'])
+                edit_desc = st.text_area("Instructions", value=task_data['description'])
+                
+                col1, col2 = st.columns(2)
+                with col1:
+                    # Get index for selectbox
+                    proj_index = list(proj_opts.keys()).index(task_data['project_id']) if task_data['project_id'] in proj_opts else 0
+                    edit_proj = st.selectbox("Project", options=list(proj_opts.keys()), format_func=lambda x: proj_opts[x], index=proj_index)
+                    
+                    emp_index = list(emp_opts.keys()).index(task_data['assigned_employee_id']) if task_data['assigned_employee_id'] in emp_opts else 0
+                    edit_emp = st.selectbox("Assigned To", options=list(emp_opts.keys()), format_func=lambda x: emp_opts[x], index=emp_index)
+                with col2:
+                    edit_due = st.date_input("Due Date", value=current_due_date)
+                    edit_priority = st.selectbox("Priority", ["Low", "Medium", "High"], index=["Low", "Medium", "High"].index(task_data['priority']))
+                
+                edit_status = st.selectbox("Status", ["Assigned", "In Progress", "Blocked", "Completed"], index=["Assigned", "In Progress", "Blocked", "Completed"].index(task_data['status']) if task_data['status'] in ["Assigned", "In Progress", "Blocked", "Completed"] else 0)
+                
+                col3, col4 = st.columns(2)
+                with col3:
+                    update_task_btn = st.form_submit_button("Update Task", type="primary")
+                with col4:
+                    delete_task_btn = st.form_submit_button("Delete Task", type="secondary")
+                    
+                if update_task_btn:
+                    with get_connection() as conn:
+                        cursor = conn.cursor()
+                        cursor.execute("""
+                            UPDATE tasks 
+                            SET title = ?, description = ?, project_id = ?, assigned_employee_id = ?, due_date = ?, priority = ?, status = ?
+                            WHERE id = ?
+                        """, (edit_title, edit_desc, edit_proj, edit_emp, edit_due, edit_priority, edit_status, selected_task_id))
+                        conn.commit()
+                    st.success("Task updated successfully!")
+                    st.rerun()
+                    
+                if delete_task_btn:
+                    with get_connection() as conn:
+                        cursor = conn.cursor()
+                        # Delete progress updates history first
+                        cursor.execute("DELETE FROM progress_updates WHERE task_id = ?", (selected_task_id,))
+                        # Then delete the task
+                        cursor.execute("DELETE FROM tasks WHERE id = ?", (selected_task_id,))
+                        conn.commit()
+                    st.error("Task deleted successfully.")
+                    st.rerun()
 
 # ==========================================
 # EMPLOYEE VIEW: Update Own Tasks
@@ -177,17 +240,11 @@ else:
                             
                         with get_connection() as conn:
                             cursor = conn.cursor()
-                            cursor.execute("""
-                                UPDATE tasks 
-                                SET status = ?, progress_percentage = ? 
-                                WHERE id = ?
-                            """, (new_status, new_progress, row['id']))
-                            
+                            cursor.execute("UPDATE tasks SET status = ?, progress_percentage = ? WHERE id = ?", (new_status, new_progress, row['id']))
                             cursor.execute("""
                                 INSERT INTO progress_updates (task_id, employee_id, status, progress_percentage, comment)
                                 VALUES (?, ?, ?, ?, ?)
                             """, (row['id'], user_id, new_status, new_progress, comment))
-                            
                             conn.commit()
                         st.success("Task updated successfully!")
-                        st.rerun() 
+                        st.rerun()

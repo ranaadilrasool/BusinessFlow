@@ -9,17 +9,17 @@ if not st.session_state.get("logged_in") or st.session_state.get("user_role") !=
     st.stop()
 
 auth.render_sidebar()
+owner_id = st.session_state.get("user_id")
 
 st.title("📁 Project Management")
 st.write("Create projects and assign them to your team.")
 
-# 3 tabs
 tab1, tab2, tab3 = st.tabs(["➕ Create Project", "📋 All Projects", "✏️ Manage / Delete"])
 
 with tab1:
     st.subheader("Assign a New Project")
     with get_connection() as conn:
-        df_emp = pd.read_sql_query("SELECT id, full_name FROM users WHERE role = 'employee'", conn)
+        df_emp = pd.read_sql_query("SELECT id, full_name FROM users WHERE role = 'employee' AND owner_id = ?", conn, params=(owner_id,))
     
     if df_emp.empty:
         st.warning("You need to add an employee first before you can assign a project.")
@@ -45,9 +45,9 @@ with tab1:
                     with get_connection() as conn:
                         cursor = conn.cursor()
                         cursor.execute("""
-                            INSERT INTO projects (title, description, assigned_employee_id, start_date, deadline, priority, status)
-                            VALUES (?, ?, ?, ?, ?, ?, ?)
-                        """, (title, description, assigned_emp_id, start_date, deadline, priority, status))
+                            INSERT INTO projects (title, description, assigned_employee_id, start_date, deadline, priority, status, owner_id)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        """, (title, description, assigned_emp_id, start_date, deadline, priority, status, owner_id))
                         conn.commit()
                     st.success(f"Project '{title}' created successfully!")
                 else:
@@ -60,9 +60,10 @@ with tab2:
             SELECT p.id, p.title, u.full_name as assigned_to, p.priority, p.deadline, p.status 
             FROM projects p
             LEFT JOIN users u ON p.assigned_employee_id = u.id
+            WHERE p.owner_id = ?
             ORDER BY p.id DESC
         """
-        df_projects = pd.read_sql_query(query, conn)
+        df_projects = pd.read_sql_query(query, conn, params=(owner_id,))
     
     if df_projects.empty:
         st.info("No projects created yet.")
@@ -75,7 +76,7 @@ with tab2:
 with tab3:
     st.subheader("Edit or Delete a Project")
     with get_connection() as conn:
-        df_proj_manage = pd.read_sql_query("SELECT id, title, description, priority, status FROM projects", conn)
+        df_proj_manage = pd.read_sql_query("SELECT id, title, description, priority, status FROM projects WHERE owner_id = ?", conn, params=(owner_id,))
     
     if df_proj_manage.empty:
         st.info("No projects to manage.")
@@ -113,7 +114,6 @@ with tab3:
             if delete_btn:
                 with get_connection() as conn:
                     cursor = conn.cursor()
-                    # Delete progress updates, tasks, then the project
                     cursor.execute("DELETE FROM progress_updates WHERE task_id IN (SELECT id FROM tasks WHERE project_id = ?)", (selected_proj_id,))
                     cursor.execute("DELETE FROM tasks WHERE project_id = ?", (selected_proj_id,))
                     cursor.execute("DELETE FROM projects WHERE id = ?", (selected_proj_id,))

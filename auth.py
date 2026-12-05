@@ -19,15 +19,15 @@ def check_if_owner_exists() -> bool:
         count = cursor.fetchone()[0]
         return count > 0
 
-def create_user(full_name, email, password, role, department="General"):
+def create_user(full_name, email, password, role, department="General", owner_id=None):
     hashed_pw = hash_password(password)
     try:
         with get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute("""
-                INSERT INTO users (full_name, email, password_hash, role, department)
-                VALUES (?, ?, ?, ?, ?)
-            """, (full_name, email, hashed_pw, role, department))
+                INSERT INTO users (full_name, email, password_hash, role, department, owner_id)
+                VALUES (?, ?, ?, ?, ?, ?)
+            """, (full_name, email, hashed_pw, role, department, owner_id))
             conn.commit()
             return True, "User created successfully."
     except Exception as e:
@@ -79,7 +79,6 @@ def render_sidebar():
         st.divider()
         st.write(f"👤 **{st.session_state.get('user_name', 'User')}**")
         
-        # Change Password Expander
         with st.expander("🔑 Change Password"):
             with st.form("change_pw_form"):
                 new_pw = st.text_input("New Password", type="password")

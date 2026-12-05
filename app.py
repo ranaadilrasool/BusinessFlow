@@ -107,7 +107,7 @@ if not st.session_state.logged_in:
                 
                 if submit_signup:
                     if new_name and new_email and new_password:
-                        success, msg = auth.create_user(new_name, new_email, new_password, role="owner", department="Management")
+                        success, msg = auth.create_user(new_name, new_email, new_password, role="owner", department="Management", owner_id=None)
                         if success:
                             st.success("Account created! Please log in using the Owner Login tab.")
                         else:
@@ -123,6 +123,7 @@ if not st.session_state.logged_in:
 # ==========================================
 else:
     auth.render_sidebar()
+    owner_id = st.session_state.get("user_id")
 
     # ==========================================
     # OWNER DASHBOARD
@@ -138,12 +139,27 @@ else:
 
         st.write("")
 
+        # ==========================================
+        # SEARCH RESULTS LOGIC (Filtered by Owner)
+        # ==========================================
         if search_query:
             st.markdown(f"### 🔍 Search Results for '{search_query}'")
             with get_connection() as conn:
-                df_s_emp = pd.read_sql_query("SELECT full_name, email, department, role FROM users WHERE full_name LIKE ? OR email LIKE ?", conn, params=(f'%{search_query}%', f'%{search_query}%'))
-                df_s_proj = pd.read_sql_query("SELECT title, status, priority FROM projects WHERE title LIKE ?", conn, params=(f'%{search_query}%',))
-                df_s_task = pd.read_sql_query("SELECT title, status, priority FROM tasks WHERE title LIKE ?", conn, params=(f'%{search_query}%',))
+                # Only search employees for THIS owner
+                df_s_emp = pd.read_sql_query(
+                    "SELECT full_name, email, department, role FROM users WHERE (full_name LIKE ? OR email LIKE ?) AND owner_id = ?", 
+                    conn, params=(f'%{search_query}%', f'%{search_query}%', owner_id)
+                )
+                # Only search projects for THIS owner
+                df_s_proj = pd.read_sql_query(
+                    "SELECT title, status, priority FROM projects WHERE title LIKE ? AND owner_id = ?", 
+                    conn, params=(f'%{search_query}%', owner_id)
+                )
+                # Only search tasks for THIS owner's projects
+                df_s_task = pd.read_sql_query(
+                    "SELECT title, status, priority FROM tasks WHERE title LIKE ? AND project_id IN (SELECT id FROM projects WHERE owner_id = ?)", 
+                    conn, params=(f'%{search_query}%', owner_id)
+                )
 
             if df_s_emp.empty and df_s_proj.empty and df_s_task.empty:
                 st.warning("No results found. Try a different keyword.")
@@ -158,15 +174,23 @@ else:
                     st.write("**✅ Tasks Found:**")
                     st.dataframe(df_s_task, use_container_width=True, hide_index=True)
 
+        # ==========================================
+        # NORMAL DASHBOARD (Hides if searching)
+        # ==========================================
         else:
             with get_connection() as conn:
                 cursor = conn.cursor()
-                cursor.execute("SELECT COUNT(*) FROM projects")
+                
+                # ONLY COUNT PROJECTS AND EMPLOYEES FOR THIS OWNER
+                cursor.execute("SELECT COUNT(*) FROM projects WHERE owner_id = ?", (owner_id,))
                 real_projects = cursor.fetchone()[0]
-                cursor.execute("SELECT COUNT(*) FROM users WHERE role = 'employee'")
+
+                cursor.execute("SELECT COUNT(*) FROM users WHERE role = 'employee' AND owner_id = ?", (owner_id,))
                 real_employees = cursor.fetchone()[0]
+
                 cursor.execute("SELECT COUNT(*) FROM tasks WHERE status = 'Pending'")
                 real_pending = cursor.fetchone()[0]
+
                 real_overdue = 0 
 
             col1, col2, col3, col4 = st.columns(4)

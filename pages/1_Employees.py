@@ -8,11 +8,11 @@ if not st.session_state.get("logged_in") or st.session_state.get("user_role") !=
     st.stop()
 
 auth.render_sidebar()
+owner_id = st.session_state.get("user_id")
 
 st.title("👥 Employee Management")
 st.write("Add new employees and manage your team.")
 
-# 3 tabs
 tab1, tab2, tab3 = st.tabs(["➕ Add Employee", "📋 Employee Directory", "✏️ Manage / Delete"])
 
 with tab1:
@@ -30,7 +30,7 @@ with tab1:
         submit_emp = st.form_submit_button("Create Employee", type="primary")
         if submit_emp:
             if full_name and email and password:
-                success, msg = auth.create_user(full_name, email, password, role="employee", department=department)
+                success, msg = auth.create_user(full_name, email, password, role="employee", department=department, owner_id=owner_id)
                 if success:
                     st.success(f"Employee {full_name} created successfully!")
                 else:
@@ -41,7 +41,8 @@ with tab1:
 with tab2:
     st.subheader("Current Employees")
     with get_connection() as conn:
-        df_employees = pd.read_sql_query("SELECT id, full_name, email, department, role FROM users WHERE role = 'employee'", conn)
+        # Filtered by owner_id
+        df_employees = pd.read_sql_query("SELECT id, full_name, email, department, role FROM users WHERE role = 'employee' AND owner_id = ?", conn, params=(owner_id,))
     
     if df_employees.empty:
         st.info("No employees added yet.")
@@ -54,7 +55,8 @@ with tab2:
 with tab3:
     st.subheader("Edit or Delete an Employee")
     with get_connection() as conn:
-        df_emp_manage = pd.read_sql_query("SELECT id, full_name, email, department FROM users WHERE role = 'employee'", conn)
+        # Filtered by owner_id
+        df_emp_manage = pd.read_sql_query("SELECT id, full_name, email, department FROM users WHERE role = 'employee' AND owner_id = ?", conn, params=(owner_id,))
     
     if df_emp_manage.empty:
         st.info("No employees to manage.")
@@ -66,15 +68,10 @@ with tab3:
         
         with st.form("edit_employee_form"):
             st.write(f"Editing: **{emp_data['full_name']}**")
-            
-            # Added Email field here
             new_name = st.text_input("Full Name", value=emp_data['full_name'])
             new_email = st.text_input("Email Address", value=emp_data['email'])
             new_dept = st.selectbox("Department", ["Engineering", "Design", "Marketing", "Sales", "Management"], index=["Engineering", "Design", "Marketing", "Sales", "Management"].index(emp_data['department']))
             
-            st.divider()
-            
-            # Added Password reset field here
             new_password = st.text_input("New Password (leave blank to keep current)", type="password")
             
             col1, col2 = st.columns(2)
@@ -86,23 +83,11 @@ with tab3:
             if update_btn:
                 with get_connection() as conn:
                     cursor = conn.cursor()
-                    
                     if new_password:
-                        # If they typed a new password, hash it and update everything
                         hashed_pw = auth.hash_password(new_password)
-                        cursor.execute("""
-                            UPDATE users 
-                            SET full_name = ?, email = ?, department = ?, password_hash = ? 
-                            WHERE id = ?
-                        """, (new_name, new_email, new_dept, hashed_pw, selected_emp_id))
+                        cursor.execute("UPDATE users SET full_name = ?, email = ?, department = ?, password_hash = ? WHERE id = ?", (new_name, new_email, new_dept, hashed_pw, selected_emp_id))
                     else:
-                        # If password is blank, update everything EXCEPT the password
-                        cursor.execute("""
-                            UPDATE users 
-                            SET full_name = ?, email = ?, department = ? 
-                            WHERE id = ?
-                        """, (new_name, new_email, new_dept, selected_emp_id))
-                        
+                        cursor.execute("UPDATE users SET full_name = ?, email = ?, department = ? WHERE id = ?", (new_name, new_email, new_dept, selected_emp_id))
                     conn.commit()
                 st.success("Employee updated successfully!")
                 st.rerun()
